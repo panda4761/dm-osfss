@@ -1,7 +1,14 @@
-# OSFSS-W Demo — Presentation Guide
+# OSFSS-W Demo — Presentation Guide (v2)
 
-> **Run the demo:** `python simple_osfss_demo.py`  
-> Output: printed summary + `presentation_chart.png` + `credit_card_fraud_streaming.csv`
+> **Two-script setup:**
+> ```
+> # Step 1 — generate the dataset once
+> python create_dataset.py
+>
+> # Step 2 — run the streaming feature-selection pipeline
+> python simple_osfss_demo_2.py
+> ```
+> Output: printed summary + `presentation_chart.png`
 
 ---
 
@@ -28,16 +35,30 @@ using all 24, while discarding 66.7% of the data noise.
 
 | File | What it is |
 |------|-----------|
-| `simple_osfss_demo.py` | Main Python script — runs the full pipeline |
-| `credit_card_fraud_streaming.csv` | Auto-generated dataset (500 rows × 25 columns) |
-| `presentation_chart.png` | Auto-generated 2-panel chart |
-| `PRESENTATION_GUIDE.md` | This file |
+| `create_dataset.py` | **Run once first.** Generates `credit_card_fraud_streaming.csv` |
+| `simple_osfss_demo_2.py` | Main pipeline — loads the CSV and runs OSFSS-W |
+| `credit_card_fraud_streaming.csv` | Generated dataset (500 rows × 25 columns) |
+| `presentation_chart.png` | Auto-generated 2-panel chart (created by the main script) |
+| `PRESENTATION_GUIDE_2.md` | This file |
+
+> **If you delete or move the CSV**, just re-run `python create_dataset.py`.  
+> The main script will tell you if it's missing rather than silently failing.
 
 ---
 
-## The Dataset
+## Why Two Scripts?
 
-**500 transactions** (400 normal `is_fraud=0`, 100 fraudulent `is_fraud=1`)  
+| Concern | Solution |
+|---------|---------|
+| Reproducibility | Dataset is fixed on disk; re-running the pipeline always gets the same CSV |
+| Separation of concerns | Data generation logic is isolated — easy to swap in a real bank export |
+| Faster re-runs | No need to re-synthesize 500 rows every time you tweak the algorithm |
+
+---
+
+## The Dataset (`credit_card_fraud_streaming.csv`)
+
+**500 transactions** (≈ 400 normal `is_fraud=0`, ≈ 100 fraudulent `is_fraud=1`)  
 **24 features** split into **3 streams of 8**, arriving sequentially.  
 **1 label column:** `is_fraud`
 
@@ -80,6 +101,12 @@ the algorithm correctly prioritised higher-MI features selected in earlier strea
 ### Overall Flow
 
 ```
+python create_dataset.py
+        ↓
+  credit_card_fraud_streaming.csv  (500 rows, 24 features)
+        ↓
+python simple_osfss_demo_2.py
+        ↓
 Stream 1 (8 features) ──► Vigilance Tests ──► BBPSO-L Optimizer ──► 4 features selected
          ↓                                                                      ↓
 Stream 2 (8 more) ───────► Vigilance Tests ──► BBPSO-L (warm start) ──► 7 features selected
@@ -129,7 +156,7 @@ unnecessary change when the model is already good enough.
  24-Feature Credit Card Fraud Telemetry Pipeline
 ===========================================================================
 
-[Dataset Initialized]: 'credit_card_fraud_streaming.csv'
+[Dataset Loaded]: 'credit_card_fraud_streaming.csv'
   * Total Transactions (Rows) : 500
   * Total Streaming Features  : 24 features (3 streams x 8 features)
   * Target Variable           : 'is_fraud' (0 = Normal, 1 = Fraud)
@@ -202,13 +229,13 @@ STREAM BATCH 3: Ingesting 8 New Features
 The chart has **2 panels**:
 
 **Left panel — Feature Count per Stream:**  
-- Blue bars = how many features arrived (8 → 16 → 24 cumulative)  
-- Orange bars = how many OSFSS-W actually kept (4 → 7 → 8)  
+- Grey bars = how many features arrived (8 → 16 → 24 cumulative)  
+- Green bars = how many OSFSS-W actually kept (4 → 7 → 8)  
 - Shows the algorithm getting more selective as streams arrive
 
 **Right panel — AUC per Stream:**  
-- Orange line = OSFSS-W model AUC (using only selected features)  
-- Blue line = Raw baseline AUC (using ALL features available at that stream)  
+- Blue line = OSFSS-W model AUC (using only selected features)  
+- Red dashed line = Raw baseline AUC (using ALL features available at that stream)  
 - Both lines rise stream by stream as more information arrives  
 - Final gap: Raw 0.9331 vs. OSFSS-W 0.9174 — only **0.0157 AUC lost** while dropping 66.7% of features
 
@@ -248,7 +275,8 @@ The chart has **2 panels**:
 > detection AUC at 0.9174, compared to 0.9331 for the raw all-feature baseline. That's a loss
 > of only 0.016 AUC while cutting data processing by two thirds.*
 >
-> *In a real bank system running on a Spark cluster with millions of rows, this savings is massive."*
+> *The dataset is generated separately and saved to disk — just like a real pipeline where data
+> arrives from an external source and the algorithm processes it independently."*
 
 ---
 
@@ -293,17 +321,23 @@ OSFSS-W solves this online, incrementally, without ever seeing all data at once.
 A: The algorithm processes each stream batch as it arrives and never goes back to re-examine old
 data. This is essential for real-time fraud detection where data is infinite and time is critical.
 
+**Q: Why are the dataset generation and pipeline in separate scripts?**  
+A: In a real production system, data arrives from an external source (a bank's transaction log,
+a Kafka stream, etc.) — the ML pipeline never re-creates the data itself. Separating the two
+mirrors that real-world architecture: `create_dataset.py` acts as the data source, and
+`simple_osfss_demo_2.py` acts as the online learning pipeline that only reads from disk.
+
 **Q: Is this real Spark / Big Data?**  
 A: This is a single-machine Python simulation of the paper's algorithm. The paper itself
 implements OSFSS-W on Apache Spark for distributed big data. We replicated the exact logic
 locally to demonstrate the core ideas without needing a cluster.
 
 **Q: Where does the dataset come from?**  
-A: It's synthetically generated by the script using NumPy, with carefully calibrated
+A: It's synthetically generated by `create_dataset.py` using NumPy, with carefully calibrated
 distributions so that fraud and normal transactions overlap realistically (AUC ~0.84–0.93,
 not a suspicious 1.0). The same script saves it as `credit_card_fraud_streaming.csv`.
 
 ---
 
-*All numbers in this guide are taken directly from the actual output of `simple_osfss_demo.py`
-with `random_state=42` and are reproducible by running the script.*
+*All numbers in this guide are taken directly from the actual output of `simple_osfss_demo_2.py`
+with `random_state=42` and are reproducible by running both scripts in order.*
