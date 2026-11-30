@@ -15,9 +15,6 @@ import os
 import sys
 import numpy as np
 import pandas as pd
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.feature_selection import mutual_info_classif
@@ -247,55 +244,17 @@ def evaluate_raw_subset(features, X_tr, y_tr, X_te, y_te):
     return roc_auc_score(y_te, clf.predict_proba(X_te[features])[:, 1])
 
 
-def plot_presentation_results(records):
-    streams       = [r['stream']        for r in records]
-    total_arrived = [r['total_arrived'] for r in records]
-    selected_cnt  = [r['selected_count'] for r in records]
-    osfss_auc     = [r['osfss_auc']     for r in records]
-    raw_auc       = [r['raw_auc']       for r in records]
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
-
-    # Subplot 1: Stream-by-Stream Feature Count
-    w = 0.35
-    x = np.arange(len(streams))
-    ax1.bar(x - w/2, total_arrived, w, label='Total Incoming Pool (All Raw)', color='#bdc3c7')
-    ax1.bar(x + w/2, selected_cnt,  w, label='OSFSS-W Selected Features',    color='#27ae60')
-    ax1.set_xlabel('Streaming Batch Time Step (t)', fontsize=11, fontweight='bold')
-    ax1.set_ylabel('Number of Features',            fontsize=11, fontweight='bold')
-    ax1.set_title('Feature Count Reduction\n(Upfront Vigilance + BBPSO-L)', fontsize=12, fontweight='bold')
-    ax1.set_xticks(x)
-    ax1.set_xticklabels([f"Stream {s}" for s in streams])
-    ax1.legend()
-    ax1.grid(axis='y', linestyle='--', alpha=0.5)
-
-    for i, (tot, sel) in enumerate(zip(total_arrived, selected_cnt)):
-        ax1.text(i - w/2, tot + 0.4, str(tot), ha='center', color='#555')
-        ax1.text(i + w/2, sel + 0.4, str(sel), ha='center', fontweight='bold', color='#27ae60')
-
-    # Subplot 2: Stream-by-Stream Model AUC
-    ax2.plot(streams, osfss_auc, marker='o', linewidth=2.5, color='#2980b9',
-             label='OSFSS-W (Selected Subset)')
-    ax2.plot(streams, raw_auc,   marker='s', linewidth=2.2, linestyle='--', color='#e74c3c',
-             label='Raw Baseline (All Accumulated Feats)')
-    ax2.set_xlabel('Streaming Batch Time Step (t)', fontsize=11, fontweight='bold')
-    ax2.set_ylabel('Model Accuracy (AUC)',           fontsize=11, fontweight='bold')
-    ax2.set_title('Model AUC Over Streams\n(Realistic Fraud Detection Quality)', fontsize=12, fontweight='bold')
-    ax2.set_xticks(streams)
-    ax2.set_xticklabels([f"Stream {s}" for s in streams])
-    ax2.set_ylim([min(min(osfss_auc), min(raw_auc)) - 0.05, 1.0])
-    ax2.legend(loc='lower right')
-    ax2.grid(True, linestyle='--', alpha=0.5)
-
-    for s, auc in zip(streams, osfss_auc):
-        ax2.annotate(f"{auc:.4f}", (s, auc), textcoords="offset points",
-                     xytext=(0, 10), ha='center', fontweight='bold', color='#2980b9')
-
-    plt.tight_layout()
-    chart_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'presentation_chart.png')
-    plt.savefig(chart_file, dpi=300)
-    plt.close()
-    print(f"\n[Chart Generated]: Saved 2-panel presentation graphic to:\n  -> {chart_file}")
+def print_summary_chart(records):
+    """Prints an ASCII summary table of per-stream results."""
+    print("\n" + "=" * 75)
+    print(" STREAM-BY-STREAM SUMMARY")
+    print("=" * 75)
+    print(f"  {'Stream':<8} {'Arrived':>8} {'Pool':>6} {'Selected':>10} {'OSFSS AUC':>11} {'Raw AUC':>9}")
+    print("  " + "-" * 55)
+    for r in records:
+        print(f"  {r['stream']:<8} {r['total_arrived']:>8} {r['candidate_pool']:>6} "
+              f"{r['selected_count']:>10} {r['osfss_auc']:>11.4f} {r['raw_auc']:>9.4f}")
+    print("=" * 75)
 
 
 def main():
@@ -418,8 +377,8 @@ def main():
             'selected_features': selected_features
         })
 
-    # 6. Generate presentation chart
-    plot_presentation_results(stream_records)
+    # 6. Print ASCII summary table
+    print_summary_chart(stream_records)
 
     # 7. Final Executive Summary
     final     = stream_records[-1]
@@ -434,7 +393,6 @@ def main():
     print(f"4. Fraud Detection Accuracy (AUC)    :")
     print(f"   -> OSFSS-W Optimized Model       : {final['osfss_auc']:.4f}")
     print(f"   -> Raw (All 24 Features) Baseline: {final['raw_auc']:.4f}")
-    print(f"5. Saved 2-Panel Chart               : 'presentation_chart.png'")
     print("=" * 75)
 
 
