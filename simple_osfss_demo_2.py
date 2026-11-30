@@ -388,11 +388,13 @@ def main():
     print("=" * 75)
     print(f"1. Total Telemetry Features Streamed : {final['total_arrived']} features")
     print(f"2. Final Chosen Feature Subset       : {final['selected_count']} features")
-    print(f"   -> Retained Predictive Signals    : {final['selected_features']}")
     print(f"3. Dimensionality Reduction Rate     : {reduction:.1f}% reduction in feature size")
     print(f"4. Fraud Detection Accuracy (AUC)    :")
     print(f"   -> OSFSS-W Optimized Model       : {final['osfss_auc']:.4f}")
     print(f"   -> Raw (All 24 Features) Baseline: {final['raw_auc']:.4f}")
+    print(f"5. Final Selected Features ({final['selected_count']}):")
+    for idx, feat in enumerate(final['selected_features'], start=1):
+        print(f"   {idx}. {feat}")
     print("=" * 75)
 
 
