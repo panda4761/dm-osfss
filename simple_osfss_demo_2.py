@@ -1,16 +1,3 @@
-"""
-ONLINE STREAMING FEATURE SUBSET SELECTION (OSFSS-W)
-Credit Card Fraud Telemetry Demo (24 Features in 3 Streams)
-Based on: Vivek et al., 'Online feature subset selection for mining feature streams
-in big data via incremental learning and evolutionary computation',
-Swarm and Evolutionary Computation 94 (2025) 101896.
-
-USAGE
------
-Step 1 (once):  python create_dataset.py
-Step 2 (run):   python simple_osfss_demo_2.py
-"""
-
 import os
 import sys
 import numpy as np
@@ -21,35 +8,11 @@ from sklearn.feature_selection import mutual_info_classif
 from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import train_test_split
 
-# =====================================================================
-# DATASET PATH — loaded from CSV, never regenerated here
-# =====================================================================
 CSV_FILENAME = 'credit_card_fraud_streaming.csv'
-
-# 3 streams of 8 features each (column names must match the CSV)
-STREAM_DEFINITIONS = [
-    # Stream 1: Core Transaction Telemetry
-    ['tx_amount', 'tx_velocity_1hr', 'failed_pin_count', 'tx_amount_eur_copy',
-     'card_type_code', 'customer_theme_id', 'atm_device_hash', 'receipt_print_pref'],
-    # Stream 2: Device & Browser Biometrics
-    ['keystroke_jitter_ms', 'device_risk_score', 'is_known_device',
-     'mobile_tx_amount_copy', 'session_speed_copy',
-     'screen_dpi_scaling', 'battery_level_pct', 'bluetooth_paired_count'],
-    # Stream 3: Geolocation & Network Telemetry
-    ['distance_from_home_km', 'is_vpn_or_proxy', 'account_age_days',
-     'foreign_tx_amount_copy', 'ip_distance_anomaly_copy',
-     'wifi_channel_freq', 'network_mtu_size', 'avatar_file_bytes'],
-]
+STREAM_SIZE = 8
 
 
-# =====================================================================
-# STEP 1: LOAD DATASET FROM CSV
-# =====================================================================
 def load_dataset(csv_path):
-    """
-    Loads the pre-generated dataset from disk.
-    If the file is missing, prints a clear message and exits.
-    """
     if not os.path.isfile(csv_path):
         print(f"\n[ERROR] Dataset file not found: '{csv_path}'")
         print("  Please generate it first by running:")
@@ -60,13 +23,7 @@ def load_dataset(csv_path):
     return pd.read_csv(csv_path)
 
 
-# =====================================================================
-# STEP 2: VIGILANCE TESTS (PAPER SECTION 4.4.1 & ALGORITHM 2)
-# =====================================================================
 def get_elite_features(population, candidate_features, threshold=0.5):
-    """
-    Paper Algorithm 1: A feature is an Elite Feature if selected by >50% of swarm particles.
-    """
     if population is None or len(candidate_features) == 0:
         return []
     selection_freq = np.mean(population, axis=0)
@@ -74,10 +31,6 @@ def get_elite_features(population, candidate_features, threshold=0.5):
 
 
 def compute_mean_cosine_similarity(feat_name, elite_features, X_train_std):
-    """
-    Paper Eq. 9: Computes mean Cosine Similarity between an incoming feature vector
-    and all previously established Elite Feature vectors.
-    """
     if len(elite_features) == 0:
         return 0.0
     f_vec = X_train_std[feat_name].values
@@ -91,17 +44,10 @@ def compute_mean_cosine_similarity(feat_name, elite_features, X_train_std):
 
 def run_vigilance_tests(incoming_features, stream_idx, X_train_std, y_train,
                         relevance_history, redundancy_history, elite_features):
-    """
-    Paper Algorithm 2 Lines 16-22:
-    - Vigilance Test 1 (Relevance): Mutual Info >= adaptive threshold delta_t
-    - Vigilance Test 2 (Redundancy): Cosine Similarity <= adaptive threshold lambda_t
-    """
-    # 1. Relevance Test (Mutual Information)
     mi_scores = mutual_info_classif(X_train_std[incoming_features], y_train, random_state=42)
     mean_mi = float(np.mean(mi_scores))
 
     if stream_idx == 1:
-        # Stream 1: Initialization pool admitted without weeding out (Paper Sec 4.5 step iii)
         relevance_history.append(mean_mi)
         return incoming_features, [], [], mean_mi, None
 
@@ -111,7 +57,6 @@ def run_vigilance_tests(incoming_features, stream_idx, X_train_std, y_train,
     rel_passed       = [f for f, s in zip(incoming_features, mi_scores) if s >= delta_t]
     rel_dropped_noise = [f for f, s in zip(incoming_features, mi_scores) if s < delta_t]
 
-    # 2. Redundancy Test (Cosine Similarity against Elite Features)
     if len(rel_passed) == 0 or len(elite_features) == 0:
         return rel_passed, rel_dropped_noise, [], mean_mi, None
 
@@ -126,14 +71,7 @@ def run_vigilance_tests(incoming_features, stream_idx, X_train_std, y_train,
     return final_passed, rel_dropped_noise, dropped_redundant, delta_t, lambda_t
 
 
-# =====================================================================
-# STEP 3: INCREMENTAL BBPSO-L OPTIMIZER (PAPER SEC 4.2 & 4.4.3)
-# =====================================================================
 class BBPSOL_Optimizer:
-    """
-    Bare Bones Particle Swarm Optimization driven by Logistic Distribution (BBPSO-L).
-    Evaluated with Logistic Regression on Test AUC.
-    """
     def __init__(self, n_particles=10, mGen=10, random_state=42):
         self.n_particles = n_particles
         self.mGen = mGen
@@ -151,7 +89,6 @@ class BBPSOL_Optimizer:
     def evolve(self, candidate_features, X_tr, y_tr, X_te, y_te, prev_population=None):
         D = len(candidate_features)
 
-        # Incremental population encoding (Paper Fig. 2 & Fig. 5)
         if prev_population is not None:
             prev_D = prev_population.shape[1]
             n_new = D - prev_D
@@ -174,15 +111,12 @@ class BBPSOL_Optimizer:
         gbest_fit = pbest_fit[gbest_idx]
         gbest_pos = pbest_pos[gbest_idx].copy()
 
-        # Generations loop driven by Logistic Distribution (Eq. 6)
         for gen in range(self.mGen):
             for i in range(self.n_particles):
                 for j in range(D):
                     mu    = (pbest_pos[i, j] + gbest_pos[j]) / 2.0
                     scale = max(abs(pbest_pos[i, j] - gbest_pos[j]), 0.05)
-                    # Sample from Logistic distribution
                     val  = self.rng.logistic(loc=mu, scale=scale)
-                    # Sigmoid transfer to probability [0, 1]
                     prob = 1.0 / (1.0 + np.exp(-val))
                     pop[i, j] = 1 if self.rng.rand() < prob else 0
 
@@ -202,16 +136,8 @@ class BBPSOL_Optimizer:
         return pop, curr_fit, gbest_pos, gbest_fit
 
 
-# =====================================================================
-# STEP 4: TOLERANCE-BASED FEEDBACK (PAPER SEC 4.4.4 & FIG 6)
-# =====================================================================
 def apply_tolerance_feedback(parent_pop, parent_fit, offspring_pop, offspring_fit,
                              n_new_features, epsilon=0.01):
-    """
-    Paper Section 4.4.4:
-    If parent fitness is within epsilon tolerance of offspring (p_auc >= o_auc - epsilon),
-    retain parent solution to avoid degrading proven knowledge.
-    """
     n_particles = len(parent_fit)
     final_pop = []
     final_fit = []
@@ -235,9 +161,6 @@ def apply_tolerance_feedback(parent_pop, parent_fit, offspring_pop, offspring_fi
     return final_pop, final_fit, final_pop[best_idx], final_fit[best_idx], retained_parents
 
 
-# =====================================================================
-# STEP 5: SIMULATION EXECUTION & RESULTS VISUALIZATION
-# =====================================================================
 def evaluate_raw_subset(features, X_tr, y_tr, X_te, y_te):
     clf = LogisticRegression(solver='liblinear', random_state=42)
     clf.fit(X_tr[features], y_tr)
@@ -245,7 +168,6 @@ def evaluate_raw_subset(features, X_tr, y_tr, X_te, y_te):
 
 
 def print_summary_chart(records):
-    """Prints an ASCII summary table of per-stream results."""
     print("\n" + "=" * 75)
     print(" STREAM-BY-STREAM SUMMARY")
     print("=" * 75)
@@ -263,27 +185,26 @@ def main():
     print(" 24-Feature Credit Card Fraud Telemetry Pipeline")
     print("=" * 75)
 
-    # 1. Load dataset from pre-generated CSV
     csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), CSV_FILENAME)
     df = load_dataset(csv_path)
 
+    target_col = 'is_fraud' if 'is_fraud' in df.columns else df.columns[-1]
+    feature_cols = [c for c in df.columns if c != target_col]
+    stream_definitions = [feature_cols[i:i + STREAM_SIZE] for i in range(0, len(feature_cols), STREAM_SIZE)]
+
     print(f"\n[Dataset Loaded]: '{CSV_FILENAME}'")
     print(f"  * Total Transactions (Rows) : {len(df)}")
-    print(f"  * Total Streaming Features  : 24 features (3 streams x 8 features)")
-    print(f"  * Target Variable           : 'is_fraud' (0 = Normal, 1 = Fraud)")
+    print(f"  * Total Streaming Features  : {len(feature_cols)} features ({len(stream_definitions)} streams, up to {STREAM_SIZE} features/stream)")
+    print(f"  * Target Variable           : '{target_col}' (0 = Normal, 1 = Fraud)")
 
-    # 2. Train / Test split (80:20 Stratified)
-    train_df, test_df = train_test_split(df, test_size=0.20, random_state=42, stratify=df['is_fraud'])
-    y_tr = train_df['is_fraud']
-    y_te = test_df['is_fraud']
+    train_df, test_df = train_test_split(df, test_size=0.20, random_state=42, stratify=df[target_col])
+    y_tr = train_df[target_col]
+    y_te = test_df[target_col]
 
-    # 3. Feature Standardization (StandardScaler fit on train only)
     scaler = StandardScaler()
-    feature_cols = [c for c in df.columns if c != 'is_fraud']
     X_tr_s = pd.DataFrame(scaler.fit_transform(train_df[feature_cols]), columns=feature_cols, index=train_df.index)
     X_te_s = pd.DataFrame(scaler.transform(test_df[feature_cols]),      columns=feature_cols, index=test_df.index)
 
-    # 4. Stream simulation state
     relevance_history  = []
     redundancy_history = []
     candidate_pool     = []
@@ -293,14 +214,12 @@ def main():
     all_seen_features  = []
     stream_records     = []
 
-    # 5. Stream Simulation Loop
-    for t, incoming_features in enumerate(STREAM_DEFINITIONS, start=1):
+    for t, incoming_features in enumerate(stream_definitions, start=1):
         print("\n" + "-" * 75)
-        print(f"STREAM BATCH {t}: Ingesting 8 New Features")
+        print(f"STREAM BATCH {t}: Ingesting {len(incoming_features)} New Features")
         print(f"Incoming: {incoming_features}")
         all_seen_features.extend(incoming_features)
 
-        # Vigilance Tests
         passed, noise_dropped, dup_dropped, delta_t, lambda_t = run_vigilance_tests(
             incoming_features=incoming_features,
             stream_idx=t,
@@ -312,7 +231,7 @@ def main():
         )
 
         if t == 1:
-            print(f"  -> Batch 1 Cold Start: All 8 features admitted to candidate pool.")
+            print(f"  -> Batch 1 Cold Start: All {len(incoming_features)} features admitted to candidate pool.")
             candidate_pool = list(incoming_features)
             n_new = len(incoming_features)
         else:
@@ -323,7 +242,6 @@ def main():
             candidate_pool = list(dict.fromkeys(candidate_pool))
             n_new = len(passed)
 
-        # Incremental BBPSO-L Optimization
         optimizer = BBPSOL_Optimizer(n_particles=10, mGen=10, random_state=42 + t)
         off_pop, off_fit, off_gb_pos, off_gb_fit = optimizer.evolve(
             candidate_features=candidate_pool,
@@ -332,14 +250,12 @@ def main():
             prev_population=parent_pop
         )
 
-        # Tolerance-Based Feedback (epsilon = 1% / 0.01)
         if t == 1:
             curr_pop    = off_pop
             curr_fit    = off_fit
             curr_gb_pos = off_gb_pos
             curr_gb_fit = off_gb_fit
             retained_cnt = 0
-            # Initialize redundancy history with Stream 1 elite similarities
             elite_features = get_elite_features(curr_pop, candidate_pool, threshold=0.5)
             c1 = [compute_mean_cosine_similarity(f, elite_features, X_tr_s) for f in candidate_pool]
             redundancy_history.append(float(np.mean(c1)))
@@ -377,10 +293,8 @@ def main():
             'selected_features': selected_features
         })
 
-    # 6. Print ASCII summary table
     print_summary_chart(stream_records)
 
-    # 7. Final Executive Summary
     final     = stream_records[-1]
     reduction = (1 - final['selected_count'] / final['total_arrived']) * 100
     print("\n" + "=" * 75)
@@ -391,7 +305,7 @@ def main():
     print(f"3. Dimensionality Reduction Rate     : {reduction:.1f}% reduction in feature size")
     print(f"4. Fraud Detection Accuracy (AUC)    :")
     print(f"   -> OSFSS-W Optimized Model       : {final['osfss_auc']:.4f}")
-    print(f"   -> Raw (All 24 Features) Baseline: {final['raw_auc']:.4f}")
+    print(f"   -> Raw (All {final['total_arrived']} Features) Baseline: {final['raw_auc']:.4f}")
     print(f"5. Final Selected Features ({final['selected_count']}):")
     for idx, feat in enumerate(final['selected_features'], start=1):
         print(f"   {idx}. {feat}")
