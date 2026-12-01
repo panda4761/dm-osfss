@@ -8,17 +8,19 @@ from sklearn.feature_selection import mutual_info_classif
 from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import train_test_split
 
-CSV_FILENAME = 'credit_card_fraud_streaming.csv'
 STREAM_SIZE = 8
+
+DATASETS = [
+    ('Omentum', 'omentum_streaming.csv'),
+    ('Uterus', 'uterus_streaming.csv'),
+    ('IMDB', 'imdb_streaming.csv'),
+    ('Financial Sentiment', 'financial_sentiment_streaming.csv'),
+]
 
 
 def load_dataset(csv_path):
     if not os.path.isfile(csv_path):
         print(f"\n[ERROR] Dataset file not found: '{csv_path}'")
-        print("  Please generate it first by running:")
-        print("      python create_dataset.py")
-        print("  Then re-run this script:")
-        print("      python simple_osfss_demo_2.py\n")
         sys.exit(1)
     return pd.read_csv(csv_path)
 
@@ -54,7 +56,7 @@ def run_vigilance_tests(incoming_features, stream_idx, X_train_std, y_train,
     delta_t = float(np.median(relevance_history[-5:]))
     relevance_history.append(mean_mi)
 
-    rel_passed       = [f for f, s in zip(incoming_features, mi_scores) if s >= delta_t]
+    rel_passed        = [f for f, s in zip(incoming_features, mi_scores) if s >= delta_t]
     rel_dropped_noise = [f for f, s in zip(incoming_features, mi_scores) if s < delta_t]
 
     if len(rel_passed) == 0 or len(elite_features) == 0:
@@ -65,7 +67,7 @@ def run_vigilance_tests(incoming_features, stream_idx, X_train_std, y_train,
     lambda_t = float(np.median(redundancy_history[-5:]))
     redundancy_history.append(mean_sim)
 
-    final_passed     = [f for f, sim in zip(rel_passed, sim_scores) if sim <= lambda_t]
+    final_passed      = [f for f, sim in zip(rel_passed, sim_scores) if sim <= lambda_t]
     dropped_redundant = [f for f, sim in zip(rel_passed, sim_scores) if sim > lambda_t]
 
     return final_passed, rel_dropped_noise, dropped_redundant, delta_t, lambda_t
@@ -167,35 +169,31 @@ def evaluate_raw_subset(features, X_tr, y_tr, X_te, y_te):
     return roc_auc_score(y_te, clf.predict_proba(X_te[features])[:, 1])
 
 
-def print_summary_chart(records):
-    print("\n" + "=" * 75)
-    print(" STREAM-BY-STREAM SUMMARY")
-    print("=" * 75)
+def print_summary_chart(dataset_name, records):
+    print("\n" + "-" * 75)
+    print(f" STREAM-BY-STREAM SUMMARY ({dataset_name})")
+    print("-" * 75)
     print(f"  {'Stream':<8} {'Arrived':>8} {'Pool':>6} {'Selected':>10} {'OSFSS AUC':>11} {'Raw AUC':>9}")
     print("  " + "-" * 55)
     for r in records:
         print(f"  {r['stream']:<8} {r['total_arrived']:>8} {r['candidate_pool']:>6} "
               f"{r['selected_count']:>10} {r['osfss_auc']:>11.4f} {r['raw_auc']:>9.4f}")
-    print("=" * 75)
+    print("-" * 75)
 
 
-def main():
-    print("=" * 75)
-    print(" ONLINE STREAMING FEATURE SUBSET SELECTION (OSFSS-W) DEMO")
-    print(" 24-Feature Credit Card Fraud Telemetry Pipeline")
-    print("=" * 75)
-
-    csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), CSV_FILENAME)
+def run_dataset_pipeline(dataset_name, csv_path):
     df = load_dataset(csv_path)
 
-    target_col = 'is_fraud' if 'is_fraud' in df.columns else df.columns[-1]
+    target_col = 'label' if 'label' in df.columns else df.columns[-1]
     feature_cols = [c for c in df.columns if c != target_col]
     stream_definitions = [feature_cols[i:i + STREAM_SIZE] for i in range(0, len(feature_cols), STREAM_SIZE)]
 
-    print(f"\n[Dataset Loaded]: '{CSV_FILENAME}'")
-    print(f"  * Total Transactions (Rows) : {len(df)}")
+    print("\n" + "=" * 75)
+    print(f" DATASET: {dataset_name} ('{os.path.basename(csv_path)}')")
+    print("=" * 75)
+    print(f"  * Total Samples (Rows)      : {len(df)}")
     print(f"  * Total Streaming Features  : {len(feature_cols)} features ({len(stream_definitions)} streams, up to {STREAM_SIZE} features/stream)")
-    print(f"  * Target Variable           : '{target_col}' (0 = Normal, 1 = Fraud)")
+    print(f"  * Target Variable           : '{target_col}' (Positive rate: {df[target_col].mean():.1%})")
 
     train_df, test_df = train_test_split(df, test_size=0.20, random_state=42, stratify=df[target_col])
     y_tr = train_df[target_col]
@@ -215,9 +213,7 @@ def main():
     stream_records     = []
 
     for t, incoming_features in enumerate(stream_definitions, start=1):
-        print("\n" + "-" * 75)
-        print(f"STREAM BATCH {t}: Ingesting {len(incoming_features)} New Features")
-        print(f"Incoming: {incoming_features}")
+        print(f"\n  [Stream {t}/{len(stream_definitions)}] Ingesting {len(incoming_features)} features: {incoming_features}")
         all_seen_features.extend(incoming_features)
 
         passed, noise_dropped, dup_dropped, delta_t, lambda_t = run_vigilance_tests(
@@ -231,13 +227,14 @@ def main():
         )
 
         if t == 1:
-            print(f"  -> Batch 1 Cold Start: All {len(incoming_features)} features admitted to candidate pool.")
+            print(f"    -> Batch 1 Cold Start: All {len(incoming_features)} features admitted.")
             candidate_pool = list(incoming_features)
             n_new = len(incoming_features)
         else:
-            print(f"  -> Vigilance Test 1 (Relevance >= {delta_t:.4f}): Dropped Noise: {noise_dropped}")
-            print(f"  -> Vigilance Test 2 (Redundancy <= {lambda_t:.4f}): Dropped Duplicates: {dup_dropped}")
-            print(f"  -> Features Passing Vigilance Tests ({len(passed)}): {passed}")
+            print(f"    -> Vigilance 1 (Relevance >= {delta_t:.4f}) Dropped Noise ({len(noise_dropped)}): {noise_dropped}")
+            if lambda_t is not None:
+                print(f"    -> Vigilance 2 (Redundancy <= {lambda_t:.4f}) Dropped Duplicates ({len(dup_dropped)}): {dup_dropped}")
+            print(f"    -> Admitted ({len(passed)}): {passed}")
             candidate_pool.extend(passed)
             candidate_pool = list(dict.fromkeys(candidate_pool))
             n_new = len(passed)
@@ -276,39 +273,58 @@ def main():
         selected_features = [candidate_pool[j] for j, b in enumerate(curr_gb_pos) if b == 1]
         raw_auc = evaluate_raw_subset(all_seen_features, X_tr_s, y_tr, X_te_s, y_te)
 
-        print(f"\n[STREAM {t} RESULTS SUMMARY]")
-        print(f"  * Cumulative Features Arrived : {len(all_seen_features)}")
-        print(f"  * Features in Candidate Pool  : {len(candidate_pool)}")
-        print(f"  * OSFSS-W Selected Features   : {len(selected_features)} features -> {selected_features}")
-        print(f"  * OSFSS-W Model AUC           : {curr_gb_fit:.4f} (Tolerance retained {retained_cnt}/10 parent particles)")
-        print(f"  * Raw All Features Baseline   : {raw_auc:.4f}")
+        print(f"    -> Selected ({len(selected_features)}): {selected_features} | OSFSS AUC: {curr_gb_fit:.4f} | Raw AUC: {raw_auc:.4f} | Retained: {retained_cnt}/10")
 
         stream_records.append({
-            'stream':          t,
-            'total_arrived':   len(all_seen_features),
-            'candidate_pool':  len(candidate_pool),
-            'selected_count':  len(selected_features),
-            'osfss_auc':       curr_gb_fit,
-            'raw_auc':         raw_auc,
+            'stream':            t,
+            'total_arrived':     len(all_seen_features),
+            'candidate_pool':    len(candidate_pool),
+            'selected_count':    len(selected_features),
+            'osfss_auc':         curr_gb_fit,
+            'raw_auc':           raw_auc,
             'selected_features': selected_features
         })
 
-    print_summary_chart(stream_records)
+    print_summary_chart(dataset_name, stream_records)
 
-    final     = stream_records[-1]
+    final = stream_records[-1]
     reduction = (1 - final['selected_count'] / final['total_arrived']) * 100
-    print("\n" + "=" * 75)
-    print(" EXPERIMENT COMPLETE! EXECUTIVE SUMMARY FOR PRESENTATION")
-    print("=" * 75)
-    print(f"1. Total Telemetry Features Streamed : {final['total_arrived']} features")
-    print(f"2. Final Chosen Feature Subset       : {final['selected_count']} features")
-    print(f"3. Dimensionality Reduction Rate     : {reduction:.1f}% reduction in feature size")
-    print(f"4. Fraud Detection Accuracy (AUC)    :")
-    print(f"   -> OSFSS-W Optimized Model       : {final['osfss_auc']:.4f}")
-    print(f"   -> Raw (All {final['total_arrived']} Features) Baseline: {final['raw_auc']:.4f}")
-    print(f"5. Final Selected Features ({final['selected_count']}):")
+    print(f"  Final Selected Features for {dataset_name} ({final['selected_count']}/{final['total_arrived']}, {reduction:.1f}% reduction):")
     for idx, feat in enumerate(final['selected_features'], start=1):
-        print(f"   {idx}. {feat}")
+        print(f"    {idx}. {feat}")
+
+    return {
+        'dataset':           dataset_name,
+        'samples':           len(df),
+        'total_features':    final['total_arrived'],
+        'selected_count':    final['selected_count'],
+        'reduction_pct':     reduction,
+        'osfss_auc':         final['osfss_auc'],
+        'raw_auc':           final['raw_auc'],
+        'selected_features': final['selected_features'],
+    }
+
+
+def main():
+    print("=" * 75)
+    print(" ONLINE STREAMING FEATURE SUBSET SELECTION (OSFSS-W) BENCHMARK")
+    print(" Research Paper Datasets (Omentum, Uterus, IMDB, Financial Sentiment)")
+    print("=" * 75)
+
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    results = []
+    for dataset_name, filename in DATASETS:
+        csv_path = os.path.join(base_dir, filename)
+        results.append(run_dataset_pipeline(dataset_name, csv_path))
+
+    print("\n" + "=" * 75)
+    print(" FINAL CROSS-DATASET BENCHMARK SUMMARY")
+    print("=" * 75)
+    print(f"  {'Dataset':<21} {'Rows':>6} {'Feats':>6} {'Sel':>5} {'Red%':>7} {'OSFSS AUC':>11} {'Raw AUC':>9}")
+    print("  " + "-" * 69)
+    for r in results:
+        print(f"  {r['dataset']:<21} {r['samples']:>6} {r['total_features']:>6} {r['selected_count']:>5} "
+              f"{r['reduction_pct']:>6.1f}% {r['osfss_auc']:>11.4f} {r['raw_auc']:>9.4f}")
     print("=" * 75)
 
 
